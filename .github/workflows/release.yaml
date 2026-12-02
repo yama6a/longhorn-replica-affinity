@@ -102,6 +102,8 @@ jobs:
 
       # Same version as the image, packaged from the tree that produced it, so a chart can never point at an
       # image tag that was never built. Pushed before the git tag for the same reason the image is.
+      # The push is retried on registry errors only. GHCR sometimes stores the manifest and then answers
+      # 'failed to perform "Tag" on destination: sha256:...: not found' when helm tags it a moment later.
       - name: Package and push the Helm chart
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -112,8 +114,17 @@ jobs:
           echo "${GH_TOKEN}" | helm registry login ghcr.io -u "${ACTOR}" --password-stdin
           helm package charts/longhorn-replica-affinity \
             --version "${VERSION#v}" --app-version "${VERSION}" --destination /tmp/chart
-          helm push "/tmp/chart/longhorn-replica-affinity-${VERSION#v}.tgz" \
-            "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
+          for attempt in 1 2 3; do
+            if helm push "/tmp/chart/longhorn-replica-affinity-${VERSION#v}.tgz" \
+              "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts" 2>&1 | tee /tmp/push.log; then
+              exit 0
+            fi
+            grep -Eq 'failed to perform "Tag"|: not found|toomanyrequests|\b50[0-4]\b' /tmp/push.log || exit 1
+            echo "::warning::helm push failed (attempt ${attempt}/3)"
+            sleep $((attempt * 10))
+          done
+          echo "::error::could not push chart ${VERSION#v} after 3 attempts"
+          exit 1
 
       # Tag only after both pushes, so a tag always has an image and a chart. Retried, because this
       # endpoint sometimes returns 403 "Resource not accessible by integration" with a valid token.
