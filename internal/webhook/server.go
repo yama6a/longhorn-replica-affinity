@@ -39,9 +39,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	if err := s.loadCert(ctx); err != nil {
 		return err
 	}
-	// Certificates rotate under a running pod either way: cert-manager rewrites the
-	// Secret in place, and self-signed mode regenerates before expiry.
-	go s.watchCert(ctx)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mutate", s.handleMutate)
@@ -63,12 +60,19 @@ func (s *Server) Serve(ctx context.Context) error {
 		},
 	}
 
-	go func() {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	// Certificates rotate under a running pod either way: cert-manager rewrites the
+	// Secret in place, and self-signed mode regenerates before expiry.
+	wg.Go(func() { s.watchCert(ctx) })
+	wg.Go(func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
-	}()
+	})
 
 	s.Log.Info("webhook listening", zap.String("addr", s.Addr))
 	if err := srv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
