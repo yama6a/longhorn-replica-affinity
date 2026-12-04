@@ -1,0 +1,20 @@
+suite: schema
+release:
+  name: lra
+  namespace: lra
+templates:
+  - templates/deployment-webhook.yaml
+tests:
+  - it: accepts a level the binary parses
+    set:
+      logLevel: warn
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: rejects a level the binary does not parse
+    set:
+      logLevel: loud
+    asserts:
+      - failedTemplate:
+          errorPattern: logLevel

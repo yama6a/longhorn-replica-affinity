@@ -16,7 +16,8 @@ shareManager:
   enabled: true # OPTIONAL: (bool) also place Longhorn's share-manager pods on a replica node. Adds a webhook entry scoped to them
 
 longhornNamespace: longhorn-system
-logLevel: info    # OPTIONAL: (string) a zap level, e.g. debug, which logs every skipped admission
+# @schema enum:[debug,info,warn,error]
+logLevel: info    # OPTIONAL: (string) debug, info, warn or error. debug logs every skipped admission
 metricsPort: 9100
 
 tls:
