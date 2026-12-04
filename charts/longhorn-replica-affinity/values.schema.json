@@ -39,7 +39,12 @@
         },
         "logLevel": {
             "type": "string",
-            "enum": ["debug", "info", "warn", "error"]
+            "enum": [
+                "debug",
+                "info",
+                "warn",
+                "error"
+            ]
         },
         "longhornNamespace": {
             "type": "string"
