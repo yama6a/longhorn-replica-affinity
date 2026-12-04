@@ -23,7 +23,7 @@ func testCfg() Config {
 
 func webhookConfig() *admissionv1.MutatingWebhookConfiguration {
 	return &admissionv1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{Name: "lra"},
+		Name: "lra",
 		Webhooks: []admissionv1.MutatingWebhook{
 			{Name: "a.lra.io"},
 			{Name: "b.lra.io"},
@@ -134,8 +134,8 @@ func TestEnsureIsIdempotent(t *testing.T) {
 func TestRegeneratesOnCorruptSecret(t *testing.T) {
 	t.Parallel()
 	kc := fake.NewClientset(webhookConfig(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "lra-tls", Namespace: "lra"},
-		Data:       map[string][]byte{caCertKey: []byte("x"), tlsCertKey: []byte("not pem"), tlsKeyKey: []byte("y")},
+		Name: "lra-tls", Namespace: "lra",
+		Data: map[string][]byte{caCertKey: []byte("x"), tlsCertKey: []byte("not pem"), tlsKeyKey: []byte("y")},
 	})
 	b, err := Ensure(context.Background(), kc, testCfg())
 	if err != nil {

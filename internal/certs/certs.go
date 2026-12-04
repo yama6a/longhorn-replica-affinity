@@ -197,9 +197,9 @@ func pemBlock(kind string, der []byte) []byte {
 // returned instead, so both serve the same certificate.
 func store(ctx context.Context, kc kubernetes.Interface, cfg Config, b Bundle, exists bool) (Bundle, error) {
 	sec := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: cfg.SecretName, Namespace: cfg.Namespace},
-		Type:       corev1.SecretTypeTLS,
-		Data:       map[string][]byte{caCertKey: b.CACert, tlsCertKey: b.TLSCert, tlsKeyKey: b.TLSKey},
+		Name: cfg.SecretName, Namespace: cfg.Namespace,
+		Type: corev1.SecretTypeTLS,
+		Data: map[string][]byte{caCertKey: b.CACert, tlsCertKey: b.TLSCert, tlsKeyKey: b.TLSKey},
 	}
 
 	if !exists {

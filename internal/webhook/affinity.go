@@ -29,10 +29,7 @@ func Terms(nodes []string, weight int32) []corev1.PreferredSchedulingTerm {
 
 	terms := make([]corev1.PreferredSchedulingTerm, 0, len(order))
 	for _, n := range order {
-		w := weight * counts[n]
-		if w > MaxWeight {
-			w = MaxWeight
-		}
+		w := min(weight*counts[n], MaxWeight)
 		terms = append(terms, corev1.PreferredSchedulingTerm{
 			Weight: w,
 			Preference: corev1.NodeSelectorTerm{

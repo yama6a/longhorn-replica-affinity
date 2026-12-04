@@ -9,7 +9,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"go.uber.org/zap"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -51,14 +50,14 @@ type patchRecord struct {
 }
 
 func labelledPod(name string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+	return &corev1.Pod{
 		Name: name, Namespace: "media",
 		Labels: map[string]string{"longhorn-replica-affinity/enabled": "true"},
-	}}
+	}
 }
 
 func plainPod(name string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "media"}}
+	return &corev1.Pod{Name: name, Namespace: "media"}
 }
 
 // dynClient builds a fake dynamic client that records every patch against volumes.
