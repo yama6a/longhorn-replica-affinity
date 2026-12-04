@@ -10,12 +10,16 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/yama6a/gokit/v2/jobmetrics"
+	"github.com/yama6a/gokit/v2/promreg"
 
 	"github.com/yama6a/longhorn-replica-affinity/internal/certs"
 	"github.com/yama6a/longhorn-replica-affinity/internal/config"
@@ -39,7 +43,6 @@ Configuration is by LRA_* environment variables; see the README.
 
 func main() {
 	log := newLogger()
-	zap.ReplaceGlobals(log)
 	if err := run(log); err != nil {
 		log.Error("exit", zap.Error(err))
 		os.Exit(1)
@@ -56,7 +59,8 @@ func run(log *zap.Logger) error {
 		return nil
 	}
 
-	metrics.SetVersion(version)
+	reg := promreg.New()
+	m := metrics.New(reg, version)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -77,13 +81,13 @@ func run(log *zap.Logger) error {
 	}
 	log.Info("caches warm", zap.String("version", version), zap.String("mode", os.Args[1]))
 
-	serve, err := task(os.Args[1], cfg, kc, dc, idx, log)
+	serve, err := task(os.Args[1], cfg, kc, dc, idx, reg, m, log)
 	if err != nil {
 		return err
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return metrics.Serve(gctx, cfg.MetricsAddr) })
+	g.Go(func() error { return metrics.Serve(gctx, cfg.MetricsAddr, reg) })
 	g.Go(func() error { return serve(gctx) })
 
 	if err := g.Wait(); err != nil {
@@ -109,17 +113,20 @@ func clients() (kubernetes.Interface, dynamic.Interface, error) {
 }
 
 func task(cmd string, cfg config.Config, kc kubernetes.Interface, dc dynamic.Interface,
-	idx *index.Index, log *zap.Logger,
+	idx *index.Index, reg prometheus.Registerer, m *metrics.Metrics, log *zap.Logger,
 ) (func(context.Context) error, error) {
 	switch cmd {
 	case "webhook":
 		s := &webhook.Server{
-			Addr: cfg.ListenAddr, Certs: certSource(cfg, kc, log), Log: log,
+			Addr: cfg.ListenAddr, Certs: certSource(cfg, kc, log), Metrics: m, Log: log,
 			Admitter: &webhook.Admitter{Index: idx, Weight: cfg.Weight, SkipRWX: cfg.SkipRWX, Log: log},
 		}
 		return s.Serve, nil
 	case "reconcile":
-		rec := &reconcile.Reconciler{Cfg: cfg, Index: idx, Dyn: dc, Kube: kc, Log: log}
+		rec := &reconcile.Reconciler{
+			Cfg: cfg, Index: idx, Dyn: dc, Kube: kc, Metrics: m, Log: log,
+			Job: jobmetrics.New(reg, "lra", "reconcile"),
+		}
 		return rec.Run, nil
 	default:
 		fmt.Fprintf(os.Stderr, usage, version)

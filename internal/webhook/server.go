@@ -28,6 +28,7 @@ type Server struct {
 	Addr     string
 	Certs    CertSource
 	Admitter *Admitter
+	Metrics  *metrics.Metrics
 	Log      *zap.Logger
 
 	mu   sync.RWMutex
@@ -95,7 +96,7 @@ func (s *Server) handleMutate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp, d := s.Admitter.Review(review.Request)
-	metrics.Admission(d.Skipped, len(d.Nodes) > 0)
+	s.Metrics.Admission(d.Skipped, len(d.Nodes) > 0)
 	if d.Skipped != "" {
 		s.Log.Debug("skipped", zap.String("ns", d.Namespace), zap.String("pod", d.Pod), zap.String("reason", d.Skipped))
 	} else {
