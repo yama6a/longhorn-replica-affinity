@@ -3,3 +3,4 @@ cover.out
 .env.local
 .DS_Store
 /.build/*.yaml
+/.build/govulncheck.sh

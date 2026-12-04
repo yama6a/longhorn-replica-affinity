@@ -1,5 +1,6 @@
 GO_LINT_CONFIG     ?= .build/golangci.yaml
 CANONICAL_LINT_URL := https://raw.githubusercontent.com/yama6a/gha/v2/.golangci.yaml
+GOVULNCHECK_URL    := https://raw.githubusercontent.com/yama6a/gha/v2/scripts/govulncheck.sh
 VERSION            ?= dev
 IMAGE              ?= ghcr.io/yama6a/longhorn-replica-affinity
 
@@ -41,8 +42,10 @@ cover: ## Run tests and open the coverage report.
 	go test ./... -coverprofile=cover.out -covermode=atomic
 	go tool cover -html=cover.out
 
-vuln: ## Scan dependencies for known vulnerabilities.
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+vuln: ## Scan dependencies for known vulnerabilities, as CI does.
+	mkdir -p .build
+	curl -fsSL $(GOVULNCHECK_URL) -o .build/govulncheck.sh
+	bash .build/govulncheck.sh
 
 tidy: ## Tidy go modules.
 	go mod tidy
