@@ -28,6 +28,7 @@ type Server struct {
 	Addr     string
 	Certs    CertSource
 	Admitter *Admitter
+	Metrics  *metrics.Metrics
 	Log      *zap.Logger
 
 	mu   sync.RWMutex
@@ -39,9 +40,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	if err := s.loadCert(ctx); err != nil {
 		return err
 	}
-	// Certificates rotate under a running pod either way: cert-manager rewrites the
-	// Secret in place, and self-signed mode regenerates before expiry.
-	go s.watchCert(ctx)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mutate", s.handleMutate)
@@ -63,12 +61,19 @@ func (s *Server) Serve(ctx context.Context) error {
 		},
 	}
 
-	go func() {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	// Certificates rotate under a running pod either way: cert-manager rewrites the
+	// Secret in place, and self-signed mode regenerates before expiry.
+	wg.Go(func() { s.watchCert(ctx) })
+	wg.Go(func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
-	}()
+	})
 
 	s.Log.Info("webhook listening", zap.String("addr", s.Addr))
 	if err := srv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -91,7 +96,7 @@ func (s *Server) handleMutate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp, d := s.Admitter.Review(review.Request)
-	metrics.Admission(d.Skipped, len(d.Nodes) > 0)
+	s.Metrics.Admission(d.Skipped, len(d.Nodes) > 0)
 	if d.Skipped != "" {
 		s.Log.Debug("skipped", zap.String("ns", d.Namespace), zap.String("pod", d.Pod), zap.String("reason", d.Skipped))
 	} else {

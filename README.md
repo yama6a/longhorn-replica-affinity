@@ -202,6 +202,10 @@ Label the pod. `spec.affinity` is immutable, so nothing changes until the pod is
 
 ## Configuration
 
+Each variable is also a flag after the subcommand: drop `LRA_` and write the rest in kebab case. For example,
+`LRA_MAX_BORROW` is `reconcile --max-borrow 2h`. A flag wins over its variable. An empty variable counts as unset.
+A value that does not parse, `LRA_LOG_LEVEL` included, stops the start.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `LRA_LABEL_KEY` | `longhorn-replica-affinity/enabled` | opt-in label key |
@@ -238,6 +242,12 @@ Label the pod. `spec.affinity` is immutable, so nothing changes until the pod is
 | `lra_volume_unfixable{namespace,pvc,access_mode,reason}` | a volume the reconciler will not move: `too-large`, `longhorn-managed`, `rwx-share-manager-moves` |
 | `lra_share_manager_moves_total{namespace,pvc}` | share-managers deleted to get them onto a replica node |
 | `lra_build_info{version}` | always 1 |
+| `lra_job_runs_total{task="reconcile",result}` | reconcile passes by result. `error` means at least one Kubernetes API call failed |
+| `lra_job_duration_seconds{task="reconcile"}` | histogram of the pass duration |
+| `lra_job_last_success_timestamp_seconds{task="reconcile"}` | end of the last pass without an error |
+
+The `lra_job_*` series come from `gokit/jobmetrics` and only the reconciler serves them. `/metrics` also has the Go,
+process and `go_build_info` series.
 
 ## Releases
 

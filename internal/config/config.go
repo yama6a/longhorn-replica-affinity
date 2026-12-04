@@ -1,12 +1,15 @@
-// Package config resolves runtime settings from the environment.
+// Package config resolves runtime settings from the LRA_* environment and the command line.
 package config
 
 import (
+	"flag"
 	"fmt"
-	"os"
-	"strconv"
 	"strings"
 	"time"
+
+	"go.uber.org/zap/zapcore"
+
+	"github.com/yama6a/gokit/v2/flagenv"
 )
 
 // Certificate sources for the webhook listener.
@@ -44,6 +47,8 @@ type Config struct {
 	MaxBorrow         time.Duration
 	FlipDataLocality  bool
 	MoveShareManager  bool
+
+	LogLevel zapcore.Level
 }
 
 // RestoreAnnotation is the key under which the reconciler parks a volume's original
@@ -57,21 +62,44 @@ func (c Config) RestoreAnnotation() string {
 	return prefix + "/restore-data-locality"
 }
 
-// Load reads the LRA_* environment, applying defaults for anything unset.
-func Load() (Config, error) {
-	c := Config{
-		LabelKey:          env("LRA_LABEL_KEY", "longhorn-replica-affinity/enabled"),
-		LabelValue:        env("LRA_LABEL_VALUE", "true"),
-		LonghornNamespace: env("LRA_LONGHORN_NAMESPACE", "longhorn-system"),
-		ListenAddr:        env("LRA_LISTEN", ":8443"),
-		MetricsAddr:       env("LRA_METRICS_LISTEN", ":9100"),
-		CertFile:          env("LRA_TLS_CERT_FILE", "/tls/tls.crt"),
-		KeyFile:           env("LRA_TLS_KEY_FILE", "/tls/tls.key"),
-		TLSMode:           env("LRA_TLS_MODE", TLSModeSelfSigned),
-		TLSSecret:         env("LRA_TLS_SECRET", "longhorn-replica-affinity-tls"),
-		ServiceName:       env("LRA_SERVICE_NAME", "longhorn-replica-affinity-webhook"),
-		WebhookName:       env("LRA_WEBHOOK_NAME", "longhorn-replica-affinity"),
-		Namespace:         env("LRA_NAMESPACE", ""),
+// Parse reads the LRA_* environment, then args. An empty variable counts as unset.
+func Parse(args []string, getenv func(string) string) (Config, error) {
+	var c Config
+	var weight int
+	fs := flag.NewFlagSet("longhorn-replica-affinity", flag.ContinueOnError)
+	fs.StringVar(&c.LabelKey, "label-key", "longhorn-replica-affinity/enabled", "opt-in label key")
+	fs.StringVar(&c.LabelValue, "label-value", "true", "opt-in label value")
+	fs.StringVar(&c.LonghornNamespace, "longhorn-namespace", "longhorn-system", "namespace of the Longhorn CRs")
+	fs.IntVar(&weight, "weight", 30, "1-100, per volume a node holds")
+	fs.BoolVar(&c.SkipRWX, "skip-rwx", false, "ignore RWX volumes")
+	fs.StringVar(&c.ListenAddr, "listen", ":8443", "webhook TLS listener")
+	fs.StringVar(&c.MetricsAddr, "metrics-listen", ":9100", "metrics listener")
+	fs.StringVar(&c.CertFile, "tls-cert-file", "/tls/tls.crt", "provided mode: certificate file")
+	fs.StringVar(&c.KeyFile, "tls-key-file", "/tls/tls.key", "provided mode: key file")
+	fs.StringVar(&c.TLSMode, "tls-mode", TLSModeSelfSigned, TLSModeSelfSigned+" or "+TLSModeProvided)
+	fs.StringVar(&c.TLSSecret, "tls-secret", "longhorn-replica-affinity-tls", "self-signed mode: Secret of the keypair")
+	fs.StringVar(&c.ServiceName, "service-name", "longhorn-replica-affinity-webhook", "self-signed mode: Service the cert covers")
+	fs.StringVar(&c.WebhookName, "webhook-name", "longhorn-replica-affinity", "self-signed mode: webhook configuration that gets the CA")
+	fs.StringVar(&c.Namespace, "namespace", "", "self-signed mode: namespace of the pod")
+	fs.DurationVar(&c.ReconcileInterval, "reconcile-interval", time.Minute, "reconciler tick")
+	fs.DurationVar(&c.Dwell, "dwell", 30*time.Minute, "how long a pod sits off its data before anything moves")
+	fs.Int64Var(&c.MaxMoveBytes, "max-move-bytes", 5<<30, "never move a volume larger than this")
+	// Backstop: a volume Longhorn never trims back would otherwise pin best-effort on
+	// forever, which is the volume-follows-pod behaviour the borrow exists to avoid.
+	fs.DurationVar(&c.MaxBorrow, "max-borrow", time.Hour, "restore dataLocality after this, even with a surplus replica")
+	fs.BoolVar(&c.FlipDataLocality, "flip-data-locality", true, "false makes reconcile observe only")
+	fs.BoolVar(&c.MoveShareManager, "move-share-manager", true, "delete a share-manager that sits off its data")
+	fs.TextVar(&c.LogLevel, "log-level", zapcore.InfoLevel, "debug, info, warn or error")
+
+	env := flagenv.Env{
+		Prefix: "LRA_",
+		Lookup: func(k string) (string, bool) {
+			v := getenv(k)
+			return v, v != ""
+		},
+	}
+	if err := env.Parse(fs, args); err != nil {
+		return c, fmt.Errorf("config: %w", err)
 	}
 
 	// Namespace is not required here. Only the self-signed webhook needs it, and the reconciler
@@ -79,106 +107,9 @@ func Load() (Config, error) {
 	if c.TLSMode != TLSModeSelfSigned && c.TLSMode != TLSModeProvided {
 		return c, fmt.Errorf("LRA_TLS_MODE must be %q or %q, got %q", TLSModeSelfSigned, TLSModeProvided, c.TLSMode)
 	}
-
-	if err := loadWebhook(&c); err != nil {
-		return c, err
+	if weight < 1 || weight > 100 {
+		return c, fmt.Errorf("LRA_WEIGHT must be 1-100, got %d", weight)
 	}
-	if err := loadReconciler(&c); err != nil {
-		return c, err
-	}
+	c.Weight = int32(weight)
 	return c, nil
-}
-
-func loadWebhook(c *Config) error {
-	var err error
-	if c.Weight, err = envInt32("LRA_WEIGHT", 30); err != nil {
-		return err
-	}
-	if c.Weight < 1 || c.Weight > 100 {
-		return fmt.Errorf("LRA_WEIGHT must be 1-100, got %d", c.Weight)
-	}
-	if c.SkipRWX, err = envBool("LRA_SKIP_RWX", false); err != nil {
-		return err
-	}
-	return nil
-}
-
-func loadReconciler(c *Config) error {
-	var err error
-	if c.ReconcileInterval, err = envDuration("LRA_RECONCILE_INTERVAL", time.Minute); err != nil {
-		return err
-	}
-	if c.Dwell, err = envDuration("LRA_DWELL", 30*time.Minute); err != nil {
-		return err
-	}
-	if c.MaxMoveBytes, err = envInt64("LRA_MAX_MOVE_BYTES", 5<<30); err != nil {
-		return err
-	}
-	// Backstop: a volume Longhorn never trims back would otherwise pin best-effort on
-	// forever, which is the volume-follows-pod behaviour the borrow exists to avoid.
-	if c.MaxBorrow, err = envDuration("LRA_MAX_BORROW", time.Hour); err != nil {
-		return err
-	}
-	if c.FlipDataLocality, err = envBool("LRA_FLIP_DATA_LOCALITY", true); err != nil {
-		return err
-	}
-	if c.MoveShareManager, err = envBool("LRA_MOVE_SHARE_MANAGER", true); err != nil {
-		return err
-	}
-	return nil
-}
-
-func env(k, def string) string {
-	if v, ok := os.LookupEnv(k); ok && v != "" {
-		return v
-	}
-	return def
-}
-
-func envInt32(k string, def int32) (int32, error) {
-	v, ok := os.LookupEnv(k)
-	if !ok || v == "" {
-		return def, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 32)
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", k, err)
-	}
-	return int32(n), nil
-}
-
-func envInt64(k string, def int64) (int64, error) {
-	v, ok := os.LookupEnv(k)
-	if !ok || v == "" {
-		return def, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", k, err)
-	}
-	return n, nil
-}
-
-func envBool(k string, def bool) (bool, error) {
-	v, ok := os.LookupEnv(k)
-	if !ok || v == "" {
-		return def, nil
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		return false, fmt.Errorf("%s: %w", k, err)
-	}
-	return b, nil
-}
-
-func envDuration(k string, def time.Duration) (time.Duration, error) {
-	v, ok := os.LookupEnv(k)
-	if !ok || v == "" {
-		return def, nil
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", k, err)
-	}
-	return d, nil
 }

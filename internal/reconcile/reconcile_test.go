@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 	"github.com/yama6a/longhorn-replica-affinity/internal/config"
 	"github.com/yama6a/longhorn-replica-affinity/internal/index"
+	"github.com/yama6a/longhorn-replica-affinity/internal/metrics"
 )
 
 const ns = "longhorn-system"
@@ -95,15 +97,18 @@ func run(t *testing.T, store Store, pods []*corev1.Pod, tweak func(*Reconciler))
 			LonghornNamespace: ns, Dwell: time.Hour, MaxMoveBytes: 5 << 30,
 			MaxBorrow: time.Hour, FlipDataLocality: true, MoveShareManager: true,
 		},
-		Index: store,
-		Kube:  fake.NewClientset(objs...),
-		Dyn:   dynClient(t, &patches),
-		Log:   zap.NewNop(),
+		Index:   store,
+		Kube:    fake.NewClientset(objs...),
+		Dyn:     dynClient(t, &patches),
+		Log:     zap.NewNop(),
+		Metrics: metrics.New(prometheus.NewRegistry(), "test"),
 	}
 	if tweak != nil {
 		tweak(r)
 	}
-	r.pass(context.Background())
+	if err := r.pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	return patches
 }
 
@@ -116,6 +121,33 @@ func misplaced() index.Volume {
 
 func store(v index.Volume, replicaNodes ...string) fakeStore {
 	return fakeStore{volumes: []index.Volume{v}, replicas: map[string][]string{v.Name: replicaNodes}}
+}
+
+func TestPassReturnsAPIErrors(t *testing.T) {
+	t.Parallel()
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{index.VolumeGVR: "VolumeList"},
+	)
+	dyn.PrependReactor("patch", "volumes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("apiserver down")
+	})
+	r := &Reconciler{
+		Cfg: config.Config{
+			LabelKey: "longhorn-replica-affinity/enabled", LabelValue: "true",
+			LonghornNamespace: ns, Dwell: time.Hour, MaxMoveBytes: 5 << 30,
+			MaxBorrow: time.Hour, FlipDataLocality: true,
+		},
+		Index:   store(misplaced(), "pi-cp1", "pi-cp3"),
+		Kube:    fake.NewClientset(labelledPod("plex-1")),
+		Dyn:     dyn,
+		Log:     zap.NewNop(),
+		Metrics: metrics.New(prometheus.NewRegistry(), "test"),
+		since:   map[string]time.Time{"pvc-1": time.Now().Add(-2 * time.Hour)},
+	}
+	if err := r.pass(context.Background()); err == nil {
+		t.Fatal("a failed patch must fail the pass")
+	}
 }
 
 func TestDwellMustElapseBeforeBorrowing(t *testing.T) {
@@ -235,14 +267,17 @@ func TestDwellResetsWhenVolumeBecomesLocal(t *testing.T) {
 			LabelKey: "longhorn-replica-affinity/enabled", LabelValue: "true",
 			LonghornNamespace: ns, Dwell: time.Hour, MaxMoveBytes: 5 << 30, FlipDataLocality: true,
 		},
-		Index: store(misplaced(), "tc-w1"),
-		Kube:  fake.NewClientset(labelledPod("plex-1")),
-		Log:   zap.NewNop(),
+		Index:   store(misplaced(), "tc-w1"),
+		Kube:    fake.NewClientset(labelledPod("plex-1")),
+		Log:     zap.NewNop(),
+		Metrics: metrics.New(prometheus.NewRegistry(), "test"),
 	}
 	var patches []patchRecord
 	r.Dyn = dynClient(t, &patches)
 	r.since = map[string]time.Time{"pvc-1": time.Now().Add(-2 * time.Hour)}
-	r.pass(context.Background())
+	if err := r.pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if _, still := r.since["pvc-1"]; still {
 		t.Fatal("dwell timer must clear once the volume is local")
 	}
@@ -333,15 +368,18 @@ func TestUnknownWantReplicasDoesNotBlockRestore(t *testing.T) {
 func TestForgetsVanishedVolumes(t *testing.T) {
 	t.Parallel()
 	r := &Reconciler{
-		Cfg:   config.Config{LonghornNamespace: ns, Dwell: time.Hour, MaxMoveBytes: 5 << 30},
-		Index: fakeStore{},
-		Kube:  fake.NewClientset(),
-		Log:   zap.NewNop(),
+		Cfg:     config.Config{LonghornNamespace: ns, Dwell: time.Hour, MaxMoveBytes: 5 << 30},
+		Index:   fakeStore{},
+		Kube:    fake.NewClientset(),
+		Log:     zap.NewNop(),
+		Metrics: metrics.New(prometheus.NewRegistry(), "test"),
 	}
 	var patches []patchRecord
 	r.Dyn = dynClient(t, &patches)
 	r.since = map[string]time.Time{"gone": time.Now()}
-	r.pass(context.Background())
+	if err := r.pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if len(r.since) != 0 {
 		t.Fatalf("dwell state leaked for a deleted volume: %v", r.since)
 	}
@@ -376,15 +414,18 @@ func deletedPods(t *testing.T, store fakeStore, tweak func(*Reconciler)) []strin
 			LonghornNamespace: ns, Dwell: time.Hour, MaxMoveBytes: 5 << 30,
 			MaxBorrow: time.Hour, FlipDataLocality: true, MoveShareManager: true,
 		},
-		Index: store,
-		Kube:  kube,
-		Dyn:   dynClient(t, &patches),
-		Log:   zap.NewNop(),
+		Index:   store,
+		Kube:    kube,
+		Dyn:     dynClient(t, &patches),
+		Log:     zap.NewNop(),
+		Metrics: metrics.New(prometheus.NewRegistry(), "test"),
 	}
 	if tweak != nil {
 		tweak(r)
 	}
-	r.pass(context.Background())
+	if err := r.pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(patches) != 0 {
 		t.Fatalf("an rwx volume must never be copied, got %v", patches)
@@ -402,11 +443,10 @@ func stale() func(*Reconciler) {
 	return func(r *Reconciler) { r.since = map[string]time.Time{"pvc-rwx": time.Now().Add(-2 * time.Hour)} }
 }
 
-// unfixableReason reads the lra_volume_unfixable reason label set for a pvc. It reads the
-// default registry, so every test that calls it must stay sequential.
-func unfixableReason(t *testing.T, pvc string) []string {
+// unfixableReason reads the lra_volume_unfixable reason label set for a pvc.
+func unfixableReason(t *testing.T, g prometheus.Gatherer, pvc string) []string {
 	t.Helper()
-	families, err := prometheus.DefaultGatherer.Gather()
+	families, err := g.Gather()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,16 +514,18 @@ func TestShareManagerNotMovedWhenReplicasAreStoppedButLocal(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // reads the default Prometheus registry, which every pass resets
 func TestShareManagerMovedAtMostOncePerMaxBorrow(t *testing.T) {
+	t.Parallel()
+	reg := prometheus.NewRegistry()
 	got := deletedPods(t, strandedStore(), func(r *Reconciler) {
+		r.Metrics = metrics.New(reg, "test")
 		r.since = map[string]time.Time{"pvc-rwx": time.Now().Add(-2 * time.Hour)}
 		r.moved = map[string]time.Time{"pvc-rwx": time.Now().Add(-5 * time.Minute)}
 	})
 	if len(got) != 0 {
 		t.Fatalf("a second delete inside MaxBorrow would be an outage loop, got %v", got)
 	}
-	if reasons := unfixableReason(t, "media-downloads"); len(reasons) != 1 || reasons[0] != "rwx-share-manager-moves" {
+	if reasons := unfixableReason(t, reg, "media-downloads"); len(reasons) != 1 || reasons[0] != "rwx-share-manager-moves" {
 		t.Fatalf("want it reported unfixable while the cooldown holds, got %v", reasons)
 	}
 }
@@ -499,16 +541,18 @@ func TestShareManagerMovedAgainAfterMaxBorrow(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // reads the default Prometheus registry, which every pass resets
 func TestShareManagerNotMovedWhenKnobIsOff(t *testing.T) {
+	t.Parallel()
+	reg := prometheus.NewRegistry()
 	got := deletedPods(t, strandedStore(), func(r *Reconciler) {
+		r.Metrics = metrics.New(reg, "test")
 		r.Cfg.MoveShareManager = false
 		r.since = map[string]time.Time{"pvc-rwx": time.Now().Add(-2 * time.Hour)}
 	})
 	if len(got) != 0 {
 		t.Fatalf("LRA_MOVE_SHARE_MANAGER=false must only report, got %v", got)
 	}
-	if reasons := unfixableReason(t, "media-downloads"); len(reasons) != 1 || reasons[0] != "rwx-share-manager-moves" {
+	if reasons := unfixableReason(t, reg, "media-downloads"); len(reasons) != 1 || reasons[0] != "rwx-share-manager-moves" {
 		t.Fatalf("want the old reporting behaviour, got %v", reasons)
 	}
 }
@@ -516,15 +560,18 @@ func TestShareManagerNotMovedWhenKnobIsOff(t *testing.T) {
 func TestShareManagerCooldownForgottenWithTheVolume(t *testing.T) {
 	t.Parallel()
 	r := &Reconciler{
-		Cfg:   config.Config{LonghornNamespace: ns, Dwell: time.Hour, MoveShareManager: true},
-		Index: fakeStore{},
-		Kube:  fake.NewClientset(),
-		Log:   zap.NewNop(),
+		Cfg:     config.Config{LonghornNamespace: ns, Dwell: time.Hour, MoveShareManager: true},
+		Index:   fakeStore{},
+		Kube:    fake.NewClientset(),
+		Log:     zap.NewNop(),
+		Metrics: metrics.New(prometheus.NewRegistry(), "test"),
 	}
 	var patches []patchRecord
 	r.Dyn = dynClient(t, &patches)
 	r.moved = map[string]time.Time{"gone": time.Now()}
-	r.pass(context.Background())
+	if err := r.pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if len(r.moved) != 0 {
 		t.Fatalf("cooldown state leaked for a deleted volume: %v", r.moved)
 	}
