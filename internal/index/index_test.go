@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -108,9 +109,7 @@ func replicaStore(t *testing.T, objs ...*unstructured.Unstructured) *Index {
 
 func replica(name, node, state string, spec map[string]any) *unstructured.Unstructured {
 	s := map[string]any{"volumeName": "pvc-rwx", "nodeID": node, "active": true}
-	for k, v := range spec {
-		s[k] = v
-	}
+	maps.Copy(s, spec)
 	return vol(map[string]any{
 		"metadata": map[string]any{"name": name},
 		"spec":     s,

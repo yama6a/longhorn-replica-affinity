@@ -5,6 +5,8 @@ package index
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -137,7 +139,7 @@ func (i *Index) replicaNodes(volume string, keep func(*unstructured.Unstructured
 			seen[node] = struct{}{}
 		}
 	}
-	return sortedKeys(seen)
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func running(u *unstructured.Unstructured) bool {
@@ -271,13 +273,4 @@ func nestedInt(u *unstructured.Unstructured, fields ...string) int64 {
 		return out
 	}
 	return 0
-}
-
-func sortedKeys(m map[string]struct{}) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

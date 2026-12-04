@@ -7,7 +7,6 @@ import (
 	"go.uber.org/zap"
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/yama6a/longhorn-replica-affinity/internal/index"
@@ -41,13 +40,11 @@ func (f fakeLookup) ShareManagerNode(volume string) string {
 }
 
 func podWithClaims(claims ...string) *corev1.Pod {
-	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{GenerateName: "app-"}}
+	p := &corev1.Pod{GenerateName: "app-"}
 	for _, c := range claims {
 		p.Spec.Volumes = append(p.Spec.Volumes, corev1.Volume{
-			Name: c,
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: c},
-			},
+			Name:                  c,
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: c},
 		})
 	}
 	return p
@@ -187,8 +184,8 @@ func TestReviewIgnoresNonPVCVolumes(t *testing.T) {
 	a := newAdmitter(rwoLookup(), false)
 	pod := podWithClaims("config")
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
-		Name:         "tmp",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		Name:     "tmp",
+		EmptyDir: &corev1.EmptyDirVolumeSource{},
 	})
 	resp, d := a.Review(review(t, pod, "media"))
 	if d.Volumes != 1 {
@@ -276,7 +273,7 @@ func namedReview(t *testing.T, pod *corev1.Pod, ns, name string) *admissionv1.Ad
 func TestShareManagerMovesToItsReplicas(t *testing.T) {
 	t.Parallel()
 	a := newAdmitter(shareManagerLookup(), false)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "share-manager-pvc-rwx"}}
+	pod := &corev1.Pod{Name: "share-manager-pvc-rwx"}
 	resp, d := a.Review(review(t, pod, "longhorn-system"))
 	if !d.ShareManager {
 		t.Fatal("pod was not recognised as a share-manager")
@@ -291,7 +288,7 @@ func TestShareManagerNeedsNoPVCInItsSpec(t *testing.T) {
 	t.Parallel()
 	// Longhorn gives the share-manager no PVC, so the volume comes from its name.
 	a := newAdmitter(shareManagerLookup(), false)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "share-manager-pvc-rwx"}}
+	pod := &corev1.Pod{Name: "share-manager-pvc-rwx"}
 	if len(pod.Spec.Volumes) != 0 {
 		t.Fatal("test pod should have no volumes")
 	}
@@ -314,7 +311,7 @@ func TestShareManagerNameFromRequestWhenObjectUnnamed(t *testing.T) {
 func TestShareManagerWithoutReplicasIsNotPatched(t *testing.T) {
 	t.Parallel()
 	a := newAdmitter(fakeLookup{synced: true}, false)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "share-manager-pvc-rwx"}}
+	pod := &corev1.Pod{Name: "share-manager-pvc-rwx"}
 	resp, d := a.Review(review(t, pod, "longhorn-system"))
 	if resp.Patch != nil {
 		t.Fatal("nothing to prefer without replicas")
@@ -355,7 +352,7 @@ func TestShareManagerUsesReplicasThatAreNotRunning(t *testing.T) {
 		replicas: map[string][]string{},
 		onDisk:   map[string][]string{"pvc-rwx": {"pi-cp1", "pi-cp2"}},
 	}, false)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "share-manager-pvc-rwx"}}
+	pod := &corev1.Pod{Name: "share-manager-pvc-rwx"}
 	resp, d := a.Review(review(t, pod, "longhorn-system"))
 	if d.Skipped != "" {
 		t.Fatalf("stopped replicas must not skip the share-manager, got %q", d.Skipped)
@@ -374,7 +371,7 @@ func TestShareManagerIgnoresFailedReplica(t *testing.T) {
 		synced: true,
 		onDisk: map[string][]string{"pvc-rwx": {"pi-cp1"}},
 	}, false)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "share-manager-pvc-rwx"}}
+	pod := &corev1.Pod{Name: "share-manager-pvc-rwx"}
 	resp, _ := a.Review(review(t, pod, "longhorn-system"))
 	got := patchedHostnames(t, resp)
 	if len(got) != 1 || got[0] != "pi-cp1" {
