@@ -202,6 +202,10 @@ Label the pod. `spec.affinity` is immutable, so nothing changes until the pod is
 
 ## Configuration
 
+Each variable is also a flag after the subcommand: drop `LRA_` and write the rest in kebab case. For example,
+`LRA_MAX_BORROW` is `reconcile --max-borrow 2h`. A flag wins over its variable. An empty variable counts as unset.
+A value that does not parse, `LRA_LOG_LEVEL` included, stops the start.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `LRA_LABEL_KEY` | `longhorn-replica-affinity/enabled` | opt-in label key |

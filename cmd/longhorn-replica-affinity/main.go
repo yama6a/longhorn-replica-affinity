@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -38,34 +37,34 @@ const usage = `longhorn-replica-affinity %s
   reconcile   pull a replica local for pods that cannot move
   version     print the version
 
-Configuration is by LRA_* environment variables; see the README.
+Configuration is by LRA_* environment variables or flags after the subcommand; see the README.
 `
 
 func main() {
-	log := newLogger()
-	if err := run(log); err != nil {
+	if len(os.Args) < 2 {
+		fmt.Fprintf(os.Stderr, usage, version)
+		os.Exit(1)
+	}
+	if os.Args[1] == "version" {
+		fmt.Println(version)
+		return
+	}
+
+	cfg, err := config.Parse(os.Args[2:], os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "longhorn-replica-affinity:", err)
+		os.Exit(1)
+	}
+	log := newLogger(cfg.LogLevel)
+	if err := run(log, cfg); err != nil {
 		log.Error("exit", zap.Error(err))
 		os.Exit(1)
 	}
 }
 
-func run(log *zap.Logger) error {
-	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, usage, version)
-		return errors.New("no subcommand")
-	}
-	if os.Args[1] == "version" {
-		fmt.Println(version)
-		return nil
-	}
-
+func run(log *zap.Logger, cfg config.Config) error {
 	reg := promreg.New()
 	m := metrics.New(reg, version)
-
-	cfg, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("config: %w", err)
-	}
 
 	kc, dc, err := clients()
 	if err != nil {
@@ -137,11 +136,11 @@ func task(cmd string, cfg config.Config, kc kubernetes.Interface, dc dynamic.Int
 func certSource(cfg config.Config, kc kubernetes.Interface, log *zap.Logger) webhook.CertSource {
 	if cfg.TLSMode == config.TLSModeProvided {
 		return func(context.Context) ([]byte, []byte, error) {
-			crt, err := os.ReadFile(cfg.CertFile)
+			crt, err := os.ReadFile(cfg.CertFile) //nolint:gosec // the operator sets this path
 			if err != nil {
 				return nil, nil, fmt.Errorf("read %s: %w", cfg.CertFile, err)
 			}
-			key, err := os.ReadFile(cfg.KeyFile)
+			key, err := os.ReadFile(cfg.KeyFile) //nolint:gosec // the operator sets this path
 			if err != nil {
 				return nil, nil, fmt.Errorf("read %s: %w", cfg.KeyFile, err)
 			}
@@ -165,18 +164,10 @@ func certSource(cfg config.Config, kc kubernetes.Interface, log *zap.Logger) web
 	}
 }
 
-func newLogger() *zap.Logger {
+func newLogger(level zapcore.Level) *zap.Logger {
 	return zap.New(zapcore.NewCore(
 		zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),
 		zapcore.AddSync(os.Stdout),
-		zap.NewAtomicLevelAt(logLevel()),
+		level,
 	))
-}
-
-func logLevel() zapcore.Level {
-	l, err := zapcore.ParseLevel(os.Getenv("LRA_LOG_LEVEL"))
-	if err != nil {
-		return zapcore.InfoLevel
-	}
-	return l
 }
