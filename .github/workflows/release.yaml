@@ -17,137 +17,43 @@ permissions:
   attestations: write # stores the attestation
 
 jobs:
-  bump:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      # Reads every PR merged since the last release. The concurrency group cancels queued runs in a
-      # burst of merges, so the next run absorbs their releases.
-      - name: Resolve bump since the last release
-        id: bump
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          latest=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""')
-          if [ -n "$latest" ]; then
-            range="${latest}..HEAD"
-          else
-            range="HEAD"
-          fi
-
-          labels=""
-          for sha in $(git rev-list "$range"); do
-            labels+=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" \
-              --jq '.[0].labels[]?.name' 2>/dev/null || true)$'\n'
-          done
-
-          # Strongest bump in the batch wins. skip-release only suppresses when nothing
-          # else in the backlog asked for a release.
-          kind=none
-          for want in patch minor major; do
-            grep -qx "$want" <<<"$labels" && kind=$want
-          done
-
-          echo "since ${latest:-<start>}: $(grep -c . <<<"$labels" || true) labels -> ${kind}"
-          echo "latest=${latest:-v0.0.0}" >> "$GITHUB_OUTPUT"
-          echo "kind=${kind}" >> "$GITHUB_OUTPUT"
-
-      - name: Compute next version
-        id: version
-        if: steps.bump.outputs.kind != 'none'
-        env:
-          KIND: ${{ steps.bump.outputs.kind }}
-          LATEST: ${{ steps.bump.outputs.latest }}
-        run: |
-          set -euo pipefail
-          IFS=. read -r major minor patch <<<"${LATEST#v}"
-          case "$KIND" in
-            major) major=$((major + 1)); minor=0; patch=0 ;;
-            minor) minor=$((minor + 1)); patch=0 ;;
-            patch) patch=$((patch + 1)) ;;
-          esac
-          next="v${major}.${minor}.${patch}"
-          echo "${LATEST} + ${KIND} -> ${next}"
-          echo "version=${next}" >> "$GITHUB_OUTPUT"
+  version:
+    uses: yama6a/gha/.github/workflows/semver-release.yaml@v2
+    with:
+      tag-prefix: v
+      create-release: false
 
   # Builds, scans, attests and pushes the image. The release is tagged below, once the chart is up too.
   image:
-    needs: bump
-    if: needs.bump.outputs.version != ''
+    needs: version
+    if: needs.version.outputs.tag != ''
     uses: yama6a/gha/.github/workflows/docker-build-release.yaml@v2
     with:
       dockerfile: .build/Dockerfile
-      version: ${{ needs.bump.outputs.version }}
+      version: ${{ needs.version.outputs.tag }}
       build-args: |
-        VERSION=${{ needs.bump.outputs.version }}
+        VERSION=${{ needs.version.outputs.tag }}
       create-release: false
 
+  # Same version as the image, packaged from the tree that produced it, so a chart can never point at an
+  # image tag that was never built. Tags only after both pushes, so a tag always has an image and a chart.
   chart:
-    needs: [bump, image]
-    if: needs.bump.outputs.version != ''
-    runs-on: ubuntu-latest
+    needs: [version, image]
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: write # create the tag and the GitHub release
       packages: write # or the chart push fails with permission_denied
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Same version as the image, packaged from the tree that produced it, so a chart can never point at an
-      # image tag that was never built. Pushed before the git tag for the same reason the image is.
-      # The push is retried on registry errors only. GHCR sometimes stores the manifest and then answers
-      # 'failed to perform "Tag" on destination: sha256:...: not found' when helm tags it a moment later.
-      - name: Package and push the Helm chart
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACTOR: ${{ github.actor }}
-          VERSION: ${{ needs.bump.outputs.version }}
-        run: |
-          set -euo pipefail
-          echo "${GH_TOKEN}" | helm registry login ghcr.io -u "${ACTOR}" --password-stdin
-          helm package charts/longhorn-replica-affinity \
-            --version "${VERSION#v}" --app-version "${VERSION}" --destination /tmp/chart
-          for attempt in 1 2 3; do
-            if helm push "/tmp/chart/longhorn-replica-affinity-${VERSION#v}.tgz" \
-              "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts" 2>&1 | tee /tmp/push.log; then
-              exit 0
-            fi
-            grep -Eq 'failed to perform "Tag"|: not found|toomanyrequests|\b50[0-4]\b' /tmp/push.log || exit 1
-            echo "::warning::helm push failed (attempt ${attempt}/3)"
-            sleep $((attempt * 10))
-          done
-          echo "::error::could not push chart ${VERSION#v} after 3 attempts"
-          exit 1
-
-      # Tag only after both pushes, so a tag always has an image and a chart. Retried, because this
-      # endpoint sometimes returns 403 "Resource not accessible by integration" with a valid token.
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.bump.outputs.version }}
-        run: |
-          set -uo pipefail
-          for attempt in 1 2 3 4; do
-            if gh release view "$VERSION" >/dev/null 2>&1; then
-              echo "${VERSION} already exists"     # a retry that half-succeeded
-              exit 0
-            fi
-            if gh release create "$VERSION" \
-              --target "${{ github.sha }}" \
-              --title "$VERSION" \
-              --generate-notes \
-              --notes "Image: \`ghcr.io/${GITHUB_REPOSITORY}:${VERSION}\`"; then
-              exit 0
-            fi
-            echo "::warning::release create failed (attempt ${attempt}/4)"
-            sleep $((attempt * 15))
-          done
-          echo "::error::could not create ${VERSION} after 4 attempts"
-          exit 1
+        with:
+          persist-credentials: false
+      - uses: yama6a/gha/.github/actions/helm-chart-release@v2
+        with:
+          chart: charts/longhorn-replica-affinity
+          version: ${{ needs.version.outputs.tag }}
+      - uses: yama6a/gha/.github/actions/gh-release@v2
+        with:
+          tag: ${{ needs.version.outputs.tag }}
+          target: ${{ github.sha }}
+          generate-notes: 'true'
+          notes: 'Image: `ghcr.io/${{ github.repository }}:${{ needs.version.outputs.tag }}`'

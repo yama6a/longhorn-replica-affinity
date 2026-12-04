@@ -18,18 +18,7 @@ jobs:
     name: release label
     runs-on: ubuntu-26.04-arm
     steps:
-      - name: Exactly one release label
-        env:
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: |
-          set -euo pipefail
-          picked=$(jq -r '.[]' <<<"$LABELS" | grep -x -E 'patch|minor|major|skip-release' || true)
-          count=$(grep -c . <<<"$picked" || true)
-          if [ "$count" -ne 1 ]; then
-            echo "::error::${count} release labels (${picked//$'\n'/, }); need exactly one of patch, minor, major, skip-release"
-            exit 1
-          fi
-          echo "release label: ${picked}"
+      - uses: yama6a/gha/.github/actions/release-label@v2
 
   go:
     uses: yama6a/gha/.github/workflows/go-ci.yaml@v2
