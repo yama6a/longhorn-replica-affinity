@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/yama6a/gokit/v2 v2.10.1
+	github.com/yama6a/gokit/v2 v2.10.2
 	go.uber.org/zap v1.28.0
 	golang.org/x/sync v0.25.0
 	k8s.io/api v0.37.3
