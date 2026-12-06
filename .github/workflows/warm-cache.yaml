@@ -4,9 +4,10 @@ name: warm-cache
 # written on main is restorable by all of them, which is the only reason this workflow exists.
 # Weekly, because GitHub drops an entry after 7 days without use and the lint cache key rolls over
 # every 7 days. The Go cache compiles only when its exact key is missing.
+# It runs on Thursday, after the lint cache key rolls over at 00:00 UTC, so its entry lasts the whole interval.
 on:
   schedule:
-    - cron: "31 5 * * 1"
+    - cron: "47 0 * * 4"
   workflow_dispatch:
 
 concurrency:
