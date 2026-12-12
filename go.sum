@@ -90,8 +90,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
-github.com/yama6a/gokit/v2 v2.14.0 h1:9H0Xpfge4nI4ZcD0J0cQO+rrx/ldNrLNvq6b3a5X2ns=
-github.com/yama6a/gokit/v2 v2.14.0/go.mod h1:FI4ZCr4rh0eRWlwZk2BOLZ/GFGGD78Hz9D85W2b5nk8=
+github.com/yama6a/gokit/v2 v2.17.0 h1:0Varjmp3+f+ysboHleJMEsYnXCSBRPFQhCM5n23C0bQ=
+github.com/yama6a/gokit/v2 v2.17.0/go.mod h1:zEoPru4CzLpxGHcyrmUREeiWlVChxful/uWVfS8FW8E=
 go.uber.org/goleak v1.3.0 h1:2K3zAYmnTNqV73imy9J1T3WC+gmCePx2hEGkimedGto=
 go.uber.org/goleak v1.3.0/go.mod h1:CoHD4mav9JJNrW/WLlf7HGZPjdw8EucARQHekz1X6bE=
 go.uber.org/multierr v1.11.0 h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=
